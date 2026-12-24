@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { applyMove, canMove, createInitialState, isSolved } from '../src/game.js';
 import { generateSolvableLevel } from '../src/generator.js';
-import { findHint, solveDFS, solveDFSWithStats } from '../src/solver.js';
+import { continueSolution, findHint, solveDFS, solveDFSWithStats } from '../src/solver.js';
 import type { GameState, Move, Tube } from '../src/types.js';
 
 function state(tubes: readonly Tube[]): GameState {
@@ -63,6 +63,32 @@ describe('solveDFS', () => {
 
   it('returns null hint when no solution exists', () => {
     expect(findHint(state([[0, 1, 2, 3], [1, 2, 3, 0]]))).toBeNull();
+  });
+
+  it('hints followed one by one always lead to a win', () => {
+    for (let seed = 1; seed <= 60; seed += 1) {
+      let current = state(generateSolvableLevel({ seed }));
+      let solution = solveDFS(current);
+      const limit = solution?.length ?? 0;
+
+      for (let step = 0; step < limit; step += 1) {
+        const hint = solution?.[0];
+        if (hint === undefined) break;
+        current = applyMove(current, hint.from, hint.to);
+        solution = continueSolution(solution, hint, current);
+      }
+
+      expect(current.status).toBe('won');
+    }
+  });
+
+  it('searches again when the player leaves the known solution', () => {
+    const initial = state([[0, 1, 0, 1], [1, 0, 1, 0], [], []]);
+    const next = applyMove(initial, 0, 3);
+    const solution = continueSolution([{ from: 1, to: 2, count: 1, color: 0 }], { from: 0, to: 3 }, next);
+
+    expect(solution).toEqual(solveDFS(next));
+    expect(isSolved(applyPath(next, solution ?? []))).toBe(true);
   });
 
   it('averages under 1000 iterations across 50 generated levels', () => {

@@ -23,6 +23,6 @@ export {
   applyQuickFinish,
 } from './game.js';
 export { generateSolvableLevel, shuffle } from './generator.js';
-export { solveDFS, findHint } from './solver.js';
+export { solveDFS, findHint, continueSolution } from './solver.js';
 export type { RecordsRepository, GameRecord } from './storage/records-repository.js';
 export { LocalStorageRepository } from './storage/local-storage-repository.js';
