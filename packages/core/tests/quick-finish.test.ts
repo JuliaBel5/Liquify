@@ -59,7 +59,7 @@ describe('quick finish', () => {
     ]);
   });
 
-  it('is unavailable when fewer than five tubes are complete', () => {
+  it('is available for any number of complete tubes once only merges are left', () => {
     const initial = state([
       [0, 0, 0, 0],
       [1, 1, 1, 1],
@@ -73,8 +73,26 @@ describe('quick finish', () => {
       [7],
     ]);
 
+    expect(canQuickFinish(initial)).toBe(true);
+    expect(applyQuickFinish(initial)?.status).toBe('won');
+  });
+
+  it('is unavailable while colors still have to be sorted through an empty tube', () => {
+    const initial = state([
+      [0, 0, 1, 1],
+      [1, 1, 0, 0],
+      [2, 2, 2, 2],
+      [],
+    ]);
+
     expect(canQuickFinish(initial)).toBe(false);
     expect(applyQuickFinish(initial)).toBeNull();
+  });
+
+  it('is unavailable after the win', () => {
+    const initial = state([[0, 0, 0, 0], [1, 1, 1, 1], []]);
+
+    expect(getQuickFinishMoves(initial)).toEqual([]);
   });
 
   it('is unavailable when stray blocks are not exactly the missing colors', () => {

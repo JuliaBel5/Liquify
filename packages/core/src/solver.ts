@@ -1,7 +1,7 @@
 import { MVP_LEVEL_DEFAULTS } from './constants.js';
 import { applyMove, canMove, isSolved, legalMoves } from './game.js';
 import type { GameState, Hint, Move, Tube } from './types.js';
-import { canonicalKey, topColor } from './utils.js';
+import { canonicalKey, topBlockSize } from './utils.js';
 
 interface Frame {
   state: GameState;
@@ -19,18 +19,6 @@ function isSingleColor(tube: Tube): boolean {
   if (tube.length === 0) return true;
   const first = tube[0];
   return first !== undefined && tube.every((color) => color === first);
-}
-
-function topBlockSize(tube: Tube): number {
-  const color = topColor(tube);
-  if (color === null) return 0;
-
-  let count = 0;
-  for (let index = tube.length - 1; index >= 0; index -= 1) {
-    if (tube[index] !== color) break;
-    count += 1;
-  }
-  return count;
 }
 
 function moveScore(state: GameState, move: Move): number {
@@ -109,4 +97,18 @@ export function findHint(state: GameState, maxIters = 20_000): Hint | null {
   const first = moves?.[0];
   if (first === undefined) return null;
   return { from: first.from, to: first.to };
+}
+
+/**
+ * Keeps the known solution while the player follows it.
+ * A new search after every move may start by undoing the previous one, so hints would go in circles.
+ */
+export function continueSolution(
+  solution: readonly Move[] | null,
+  played: Pick<Move, 'from' | 'to'>,
+  next: GameState,
+): Move[] | null {
+  const [expected, ...rest] = solution ?? [];
+  if (expected !== undefined && expected.from === played.from && expected.to === played.to) return rest;
+  return solveDFS(next);
 }

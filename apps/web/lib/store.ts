@@ -2,13 +2,15 @@ import {
   applyMove,
   applyQuickFinish,
   canMove,
+  continueSolution,
   createInitialState,
-  findHint,
   generateSolvableLevel,
   MVP_LEVEL_DEFAULTS,
+  solveDFS,
   undoMove,
   type GameState,
   type Hint,
+  type Move,
 } from '@liquify/core';
 import { create } from 'zustand';
 import { repository } from './repository';
@@ -20,6 +22,8 @@ interface LastMove {
 
 interface GameStore {
   state: GameState | null;
+  /** Moves that lead from the current position to a win; null when it cannot be won. */
+  solution: Move[] | null;
   selectedTubeIndex: number | null;
   hintHighlight: Hint | null;
   lastMove: LastMove | null;
@@ -43,16 +47,13 @@ interface GameStore {
 let hintTimer: ReturnType<typeof setTimeout> | null = null;
 let animationTimer: ReturnType<typeof setTimeout> | null = null;
 
-function createFreshGame(): GameState {
-  return createInitialState(generateSolvableLevel());
+function createFreshGame(): Pick<GameStore, 'state' | 'solution'> {
+  const state = createInitialState(generateSolvableLevel());
+  return { state, solution: solveDFS(state) };
 }
 
 function isCurrentLevelConfig(state: GameState): boolean {
   return state.tubes.length === MVP_LEVEL_DEFAULTS.TUBES_TOTAL;
-}
-
-function hasResultativeMoves(state: GameState): boolean {
-  return state.status === 'won' || findHint(state) !== null;
 }
 
 function clearHintTimer(): void {
@@ -71,6 +72,7 @@ function clearAnimationTimer(): void {
 
 export const useGameStore = create<GameStore>((set, get) => ({
   state: null,
+  solution: null,
   selectedTubeIndex: null,
   hintHighlight: null,
   lastMove: null,
@@ -81,7 +83,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
     init() {
       const current = get().state;
       if (current !== null && isCurrentLevelConfig(current)) return;
-      set({ state: createFreshGame(), recordSaved: false });
+      set({ ...createFreshGame(), recordSaved: false });
     },
 
     selectTube(index) {
@@ -94,18 +96,14 @@ export const useGameStore = create<GameStore>((set, get) => ({
         return;
       }
 
-      if (selected === null) {
-        const tube = current.tubes[index];
-        set({ selectedTubeIndex: tube !== undefined && tube.length > 0 ? index : null });
-        return;
-      }
-
-      if (canMove(current, selected, index)) {
+      if (selected !== null && canMove(current, selected, index)) {
         get().actions.move(selected, index);
         return;
       }
 
-      set({ selectedTubeIndex: null });
+      // First tap, or a tube that cannot be the target: it becomes the new source.
+      const tube = current.tubes[index];
+      set({ selectedTubeIndex: tube !== undefined && tube.length > 0 ? index : null });
     },
 
     move(from, to) {
@@ -117,14 +115,16 @@ export const useGameStore = create<GameStore>((set, get) => ({
       }
 
       const next = applyMove(current, from, to);
+      const solution = continueSolution(get().solution, { from, to }, next);
       const shouldSaveRecord = next.status === 'won' && !next.usedAids && !get().recordSaved;
-      const noMovesDialogOpen = next.status !== 'won' && !hasResultativeMoves(next);
+      const noMovesDialogOpen = solution === null;
       const completedAt = Date.now();
 
       clearHintTimer();
       clearAnimationTimer();
       set({
         state: next,
+        solution,
         selectedTubeIndex: null,
         hintHighlight: null,
         lastMove: { from, to },
@@ -155,11 +155,13 @@ export const useGameStore = create<GameStore>((set, get) => ({
 
       clearHintTimer();
       const next = undoMove(current);
+      const solution = solveDFS(next);
       set({
         state: next,
+        solution,
         selectedTubeIndex: null,
         hintHighlight: null,
-        noMovesDialogOpen: next.status !== 'won' && !hasResultativeMoves(next),
+        noMovesDialogOpen: solution === null,
       });
     },
 
@@ -168,13 +170,14 @@ export const useGameStore = create<GameStore>((set, get) => ({
       if (current === null || current.status === 'won' || get().isAnimating) return;
 
       clearHintTimer();
-      const hintHighlight = findHint(current);
+      const [step] = get().solution ?? [];
+      const hintHighlight = step === undefined ? null : { from: step.from, to: step.to };
       const next: GameState = { ...current, usedAids: true };
       set({
         state: next,
         selectedTubeIndex: null,
         hintHighlight,
-        noMovesDialogOpen: hintHighlight === null && next.status !== 'won',
+        noMovesDialogOpen: hintHighlight === null,
       });
 
       if (hintHighlight !== null) {
@@ -197,6 +200,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
       clearAnimationTimer();
       set({
         state: next,
+        solution: [],
         selectedTubeIndex: null,
         hintHighlight: null,
         lastMove: lastMove === undefined ? null : { from: lastMove.from, to: lastMove.to },
@@ -214,7 +218,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
       clearHintTimer();
       clearAnimationTimer();
       set({
-        state: createFreshGame(),
+        ...createFreshGame(),
         selectedTubeIndex: null,
         hintHighlight: null,
         lastMove: null,

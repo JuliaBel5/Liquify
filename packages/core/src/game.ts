@@ -1,13 +1,8 @@
 import { MVP_LEVEL_DEFAULTS } from './constants.js';
 import type { Color, GameState, Move, Tube } from './types.js';
-import { cloneTubes, topColor } from './utils.js';
+import { cloneTubes, topBlockSize, topColor } from './utils.js';
 
 const CAPACITY = MVP_LEVEL_DEFAULTS.TUBE_CAPACITY;
-
-interface QuickFinishTarget {
-  index: number;
-  color: Color;
-}
 
 function uniformColor(tube: Tube, expectedLength: number): Color | null {
   if (tube.length !== expectedLength) return null;
@@ -22,70 +17,19 @@ function isFullSingleColor(tube: Tube): boolean {
   return uniformColor(tube, CAPACITY) !== null;
 }
 
-function getQuickFinishTargets(state: GameState): QuickFinishTarget[] | null {
-  if (state.status === 'won' || state.tubes.length !== MVP_LEVEL_DEFAULTS.TUBES_TOTAL) {
-    return null;
+/** A pour that joins a whole block with a tube of the same color. It can never spoil the position. */
+function findSafeMerge(state: GameState): { from: number; to: number } | null {
+  for (let to = 0; to < state.tubes.length; to += 1) {
+    const target = state.tubes[to];
+    if (target === undefined || uniformColor(target, target.length) === null) continue;
+
+    const from = state.tubes.findIndex((source, index) => (
+      canMove(state, index, to) && topBlockSize(source) <= CAPACITY - target.length
+    ));
+    if (from !== -1) return { from, to };
   }
 
-  const fullColors = new Set<Color>();
-  const nearTargets: QuickFinishTarget[] = [];
-  const remainingTubeIndexes: number[] = [];
-
-  state.tubes.forEach((tube, index) => {
-    const fullColor = uniformColor(tube, CAPACITY);
-    if (fullColor !== null) {
-      fullColors.add(fullColor);
-      return;
-    }
-
-    const nearColor = uniformColor(tube, CAPACITY - 1);
-    if (nearColor !== null) {
-      nearTargets.push({ index, color: nearColor });
-      return;
-    }
-
-    remainingTubeIndexes.push(index);
-  });
-
-  const nearColors = new Set(nearTargets.map((target) => target.color));
-  if (
-    fullColors.size !== 5
-    || nearTargets.length !== 3
-    || nearColors.size !== 3
-    || remainingTubeIndexes.length !== MVP_LEVEL_DEFAULTS.EMPTY_TUBES
-  ) {
-    return null;
-  }
-
-  if (nearTargets.some((target) => fullColors.has(target.color))) {
-    return null;
-  }
-
-  const missingCounts = new Map<Color, number>();
-  nearTargets.forEach((target) => missingCounts.set(target.color, 0));
-
-  for (const tubeIndex of remainingTubeIndexes) {
-    const tube = state.tubes[tubeIndex];
-    if (tube === undefined) return null;
-
-    for (const color of tube) {
-      const current = missingCounts.get(color);
-      if (current === undefined) return null;
-      missingCounts.set(color, current + 1);
-    }
-  }
-
-  return [...missingCounts.values()].every((count) => count === 1) ? nearTargets : null;
-}
-
-function findQuickFinishSource(state: GameState, target: QuickFinishTarget): number | null {
-  const sourceIndex = state.tubes.findIndex((tube, index) => (
-    index !== target.index
-    && topColor(tube) === target.color
-    && canMove(state, index, target.index)
-  ));
-
-  return sourceIndex === -1 ? null : sourceIndex;
+  return null;
 }
 
 export function canMove(state: GameState, from: number, to: number): boolean {
@@ -207,25 +151,14 @@ export function legalMoves(state: GameState): Move[] {
   return moves;
 }
 
+/** Available as soon as only safe merges are left, whatever number of tubes is already complete. */
 export function getQuickFinishMoves(state: GameState): Move[] {
-  const targets = getQuickFinishTargets(state);
-  if (targets === null) return [];
+  if (state.status === 'won') return [];
 
   let next = state;
-  const pendingTargets = [...targets];
   const moves: Move[] = [];
-
-  while (pendingTargets.length > 0) {
-    const targetIndex = pendingTargets.findIndex((target) => findQuickFinishSource(next, target) !== null);
-    if (targetIndex === -1) return [];
-
-    const [target] = pendingTargets.splice(targetIndex, 1);
-    if (target === undefined) return [];
-
-    const sourceIndex = findQuickFinishSource(next, target);
-    if (sourceIndex === null) return [];
-
-    next = applyMove(next, sourceIndex, target.index);
+  for (let merge = findSafeMerge(next); merge !== null; merge = findSafeMerge(next)) {
+    next = applyMove(next, merge.from, merge.to);
     const move = next.history[next.history.length - 1];
     if (move === undefined) return [];
     moves.push(move);
