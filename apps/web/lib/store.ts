@@ -70,6 +70,22 @@ function clearAnimationTimer(): void {
   }
 }
 
+/** Only a clean win goes to the leaderboard: without undo and hints, once per round. */
+function isNewRecord(state: GameState, recordSaved: boolean): boolean {
+  return state.status === 'won' && !state.usedAids && !recordSaved;
+}
+
+function saveRecord(state: GameState): void {
+  const completedAt = Date.now();
+  void repository.save({
+    moves: state.movesCount,
+    completedAt,
+    durationMs: Math.max(0, completedAt - state.startedAt),
+  }).catch((error: unknown) => {
+    console.error('Failed to save Liquify record', error);
+  });
+}
+
 export const useGameStore = create<GameStore>((set, get) => ({
   state: null,
   solution: null,
@@ -116,9 +132,8 @@ export const useGameStore = create<GameStore>((set, get) => ({
 
       const next = applyMove(current, from, to);
       const solution = continueSolution(get().solution, { from, to }, next);
-      const shouldSaveRecord = next.status === 'won' && !next.usedAids && !get().recordSaved;
+      const shouldSaveRecord = isNewRecord(next, get().recordSaved);
       const noMovesDialogOpen = solution === null;
-      const completedAt = Date.now();
 
       clearHintTimer();
       clearAnimationTimer();
@@ -133,15 +148,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
         recordSaved: shouldSaveRecord ? true : get().recordSaved,
       });
 
-      if (shouldSaveRecord) {
-        void repository.save({
-          moves: next.movesCount,
-          completedAt,
-          durationMs: Math.max(0, completedAt - next.startedAt),
-        }).catch((error: unknown) => {
-          console.error('Failed to save Liquify record', error);
-        });
-      }
+      if (shouldSaveRecord) saveRecord(next);
 
       animationTimer = setTimeout(() => {
         set({ isAnimating: false, lastMove: null });
@@ -195,6 +202,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
       if (next === null) return;
 
       const lastMove = next.history[next.history.length - 1];
+      const shouldSaveRecord = isNewRecord(next, get().recordSaved);
 
       clearHintTimer();
       clearAnimationTimer();
@@ -206,7 +214,10 @@ export const useGameStore = create<GameStore>((set, get) => ({
         lastMove: lastMove === undefined ? null : { from: lastMove.from, to: lastMove.to },
         isAnimating: true,
         noMovesDialogOpen: false,
+        recordSaved: shouldSaveRecord ? true : get().recordSaved,
       });
+
+      if (shouldSaveRecord) saveRecord(next);
 
       animationTimer = setTimeout(() => {
         set({ isAnimating: false, lastMove: null });
