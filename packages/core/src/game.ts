@@ -3,6 +3,7 @@ import type { Color, GameState, Move, Tube } from './types.js';
 import { cloneTubes, topBlockSize, topColor } from './utils.js';
 
 const CAPACITY = MVP_LEVEL_DEFAULTS.TUBE_CAPACITY;
+const QUICK_FINISH_MAX_BLOCKS = 6;
 
 function uniformColor(tube: Tube, expectedLength: number): Color | null {
   if (tube.length !== expectedLength) return null;
@@ -17,19 +18,27 @@ function isFullSingleColor(tube: Tube): boolean {
   return uniformColor(tube, CAPACITY) !== null;
 }
 
-/** A pour that joins a whole block with a tube of the same color. It can never spoil the position. */
+/**
+ * A pour that joins a whole block with a tube of the same color, the smallest block first.
+ * It can never spoil the position.
+ */
 function findSafeMerge(state: GameState): { from: number; to: number } | null {
+  let best: { from: number; to: number; size: number } | null = null;
+
   for (let to = 0; to < state.tubes.length; to += 1) {
     const target = state.tubes[to];
     if (target === undefined || uniformColor(target, target.length) === null) continue;
 
-    const from = state.tubes.findIndex((source, index) => (
-      canMove(state, index, to) && topBlockSize(source) <= CAPACITY - target.length
-    ));
-    if (from !== -1) return { from, to };
+    for (let from = 0; from < state.tubes.length; from += 1) {
+      const source = state.tubes[from];
+      if (source === undefined || !canMove(state, from, to)) continue;
+
+      const size = topBlockSize(source);
+      if (size <= CAPACITY - target.length && (best === null || size < best.size)) best = { from, to, size };
+    }
   }
 
-  return null;
+  return best;
 }
 
 export function canMove(state: GameState, from: number, to: number): boolean {
@@ -151,17 +160,20 @@ export function legalMoves(state: GameState): Move[] {
   return moves;
 }
 
-/** Available as soon as only safe merges are left, whatever number of tubes is already complete. */
+/** Only for the obvious end of a round: at most six blocks are left, and each goes straight onto its own color. */
 export function getQuickFinishMoves(state: GameState): Move[] {
   if (state.status === 'won') return [];
 
   let next = state;
+  let blocks = 0;
   const moves: Move[] = [];
   for (let merge = findSafeMerge(next); merge !== null; merge = findSafeMerge(next)) {
     next = applyMove(next, merge.from, merge.to);
     const move = next.history[next.history.length - 1];
     if (move === undefined) return [];
     moves.push(move);
+    blocks += move.count;
+    if (blocks > QUICK_FINISH_MAX_BLOCKS) return [];
   }
 
   return isSolved(next) ? moves : [];
@@ -171,11 +183,12 @@ export function canQuickFinish(state: GameState): boolean {
   return getQuickFinishMoves(state).length > 0;
 }
 
+/** It only speeds up moves that are already obvious, so a clean run stays clean and counts for the leaderboard. */
 export function applyQuickFinish(state: GameState): GameState | null {
   const moves = getQuickFinishMoves(state);
   if (moves.length === 0) return null;
 
-  let next: GameState = { ...state, usedAids: true };
+  let next = state;
   for (const move of moves) {
     next = applyMove(next, move.from, move.to);
   }
